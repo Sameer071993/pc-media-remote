@@ -1425,53 +1425,76 @@
         fileInput.click();
       });
 
-      fileInput.addEventListener('change', () => {
-        if (!fileInput.files || fileInput.files.length === 0) return;
-        const formData = new FormData();
-        for (const f of fileInput.files) {
-          formData.append('files', f);
-        }
+      function uploadBatch(batch, onBatchProgress) {
+        return new Promise((resolve, reject) => {
+          const formData = new FormData();
+          for (const f of batch) {
+            formData.append('files', f);
+          }
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', '/api/files/upload?pin=' + encodeURIComponent(currentPin));
+          xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable && typeof onBatchProgress === 'function') {
+              onBatchProgress(e.loaded, e.total);
+            }
+          };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              try {
+                resolve(JSON.parse(xhr.responseText));
+              } catch {
+                resolve({ ok: true, files: batch });
+              }
+            } else {
+              reject(new Error('HTTP ' + xhr.status));
+            }
+          };
+          xhr.onerror = () => reject(new Error('Network error'));
+          xhr.send(formData);
+        });
+      }
+
+      fileInput.addEventListener('change', async () => {
+        const files = Array.from(fileInput.files || []);
+        if (files.length === 0) return;
+
+        const BATCH_SIZE = 5;
+        const totalFiles = files.length;
+        let sentCount = 0;
 
         uploadResult.textContent = '';
         uploadProgressFill.style.width = '0%';
-        uploadStatus.textContent = 'Uploading... 0%';
+        uploadStatus.textContent = 'Uploading 0 / ' + totalFiles + ' (0%)';
         uploadProgressWrap.classList.add('active');
         uploadBtn.disabled = true;
 
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/files/upload?pin=' + encodeURIComponent(currentPin));
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            const pct = Math.round((e.loaded / e.total) * 100);
+        try {
+          for (let i = 0; i < totalFiles; i += BATCH_SIZE) {
+            const batch = files.slice(i, i + BATCH_SIZE);
+            await uploadBatch(batch, (loaded, total) => {
+              const frac = total > 0 ? loaded / total : 0;
+              const overallPct = Math.min(100, Math.round(((sentCount + batch.length * frac) / totalFiles) * 100));
+              uploadProgressFill.style.width = overallPct + '%';
+              uploadStatus.textContent = 'Uploading ' + sentCount + ' / ' + totalFiles + ' (' + overallPct + '%)';
+            });
+            sentCount += batch.length;
+            const pct = Math.round((sentCount / totalFiles) * 100);
             uploadProgressFill.style.width = pct + '%';
-            uploadStatus.textContent = 'Uploading... ' + pct + '%';
+            uploadStatus.textContent = 'Uploading ' + sentCount + ' / ' + totalFiles + ' (' + pct + '%)';
           }
-        };
-        xhr.onload = () => {
+          uploadResult.className = 'url-feedback ok';
+          uploadResult.textContent = 'Sent ' + sentCount + ' file(s) to PC!';
+        } catch (err) {
+          uploadResult.className = 'url-feedback err';
+          uploadResult.textContent =
+            sentCount > 0
+              ? 'Sent ' + sentCount + ' / ' + totalFiles + ' files before error (' + err.message + ')'
+              : 'Upload failed (' + err.message + ')';
+        } finally {
           uploadBtn.disabled = false;
           uploadProgressWrap.classList.remove('active');
           fileInput.value = '';
-          if (xhr.status >= 200 && xhr.status < 300) {
-            try {
-              const res = JSON.parse(xhr.responseText);
-              uploadResult.className = 'url-feedback ok';
-              uploadResult.textContent = 'Sent ' + res.files.length + ' file(s) to PC!';
-            } catch {
-              uploadResult.className = 'url-feedback ok';
-              uploadResult.textContent = 'Upload complete!';
-            }
-          } else {
-            uploadResult.className = 'url-feedback err';
-            uploadResult.textContent = 'Upload failed (' + xhr.status + ')';
-          }
-        };
-        xhr.onerror = () => {
-          uploadBtn.disabled = false;
-          uploadProgressWrap.classList.remove('active');
-          uploadResult.className = 'url-feedback err';
-          uploadResult.textContent = 'Network error during upload';
-        };
-        xhr.send(formData);
+        }
       });
 
       // Shutdown Timer

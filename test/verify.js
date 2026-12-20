@@ -200,7 +200,20 @@ async function runTests() {
     const authDl = await fetch(`${baseUrl}/api/files/download/${shared.id}?pin=${pin}`);
     assert.strictEqual(authDl.status, 200, 'Download with valid PIN must return 200');
     assert.strictEqual(await authDl.text(), 'hello from phone');
-    console.log('✓ Two-way Wi-Fi file upload, download, and PIN protection verified');
+
+    // Verify >20 files upload cleanly in one request
+    const bulkForm = new FormData();
+    for (let i = 0; i < 25; i += 1) {
+      bulkForm.append('files', new Blob([`photo-${i}`]), `photo_${i}.jpg`);
+    }
+    const bulkRes = await fetch(`${baseUrl}/api/files/upload?pin=${pin}`, {
+      method: 'POST',
+      body: bulkForm,
+    });
+    assert.strictEqual(bulkRes.status, 200, 'Bulk upload (>20 files) must return 200');
+    const bulkJson = await bulkRes.json();
+    assert.strictEqual(bulkJson.files.length, 25);
+    console.log('✓ Two-way Wi-Fi file upload (including >20 bulk), download, and PIN protection verified');
 
     validSocket.client.close();
     console.log('\nAll verification checks passed!');

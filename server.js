@@ -87,7 +87,10 @@ function createRemoteServer(options = {}) {
 
   const upload = multer({
     storage,
-    limits: { fileSize: 2 * 1024 * 1024 * 1024 }, // 2 GB max per file
+    limits: {
+      files: 5000,
+      fileSize: 2 * 1024 * 1024 * 1024, // 2 GB max per file
+    },
   });
 
   /** @type {Map<string, { id: string, name: string, size: number, path: string }>} */
@@ -120,19 +123,25 @@ function createRemoteServer(options = {}) {
     res.sendFile(path.join(__dirname, 'public', 'index.html'));
   });
 
-  app.post('/api/files/upload', upload.array('files', 20), (req, res) => {
-    const uploaded = (req.files || []).map((f) => ({
-      name: f.filename,
-      size: f.size,
-    }));
-    if (uploaded.length === 0) {
-      return res.status(400).json({ ok: false, error: 'No files uploaded' });
-    }
-    console.log(`[INFO] Received ${uploaded.length} file(s) from phone into ${uploadDir}`);
-    if (typeof options.onFileReceived === 'function') {
-      options.onFileReceived(uploaded);
-    }
-    return res.json({ ok: true, files: uploaded, uploadDir });
+  app.post('/api/files/upload', (req, res) => {
+    upload.array('files')(req, res, (err) => {
+      if (err) {
+        console.error('[ERROR] Upload error:', err.message);
+        return res.status(400).json({ ok: false, error: err.message });
+      }
+      const uploaded = (req.files || []).map((f) => ({
+        name: f.filename,
+        size: f.size,
+      }));
+      if (uploaded.length === 0) {
+        return res.status(400).json({ ok: false, error: 'No files uploaded' });
+      }
+      console.log(`[INFO] Received ${uploaded.length} file(s) from phone into ${uploadDir}`);
+      if (typeof options.onFileReceived === 'function') {
+        options.onFileReceived(uploaded);
+      }
+      return res.json({ ok: true, files: uploaded, uploadDir });
+    });
   });
 
   app.get('/api/files/download/:id', (req, res) => {
